@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -24,8 +24,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
-APP_TITLE = "Study Bhooot"
-APP_SUBTITLE = "Just A Really Very Intelligent Study-mate"
+APP_TITLE = "Study Buddy AI"
+APP_SUBTITLE = "AI EdTech Tutor"
 APP_VERSION = "1.0.0"
 
 # Gemini & Embedding configuration
@@ -65,13 +65,11 @@ SUMMARY_TYPES = [
 
 NAV_PAGES = [
     "Dashboard",
+    "AI Chat",
     "Study Studio",
     "Upload Notes",
     "AI Summary",
     "Generate Quiz",
-    "Ask AI Tutor",
-    "Flashcards",
-    "Focus Studio",
     "My Performance",
     "Settings",
 ]
@@ -81,6 +79,14 @@ def get_gemini_api_key(session_override: str | None = None) -> str:
     """Return the active Gemini API key from session state or environment."""
     if session_override and session_override.strip():
         return session_override.strip()
+
+    for env_path in (ENV_PATH, BASE_DIR.parent / ".env"):
+        if env_path.exists():
+            vals = dotenv_values(env_path)
+            for env_var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "api_key"):
+                val = str(vals.get(env_var) or "").strip().strip('"').strip("'")
+                if val and val not in {"your_api_key_here", "your_actual_gemini_api_key"}:
+                    return val
 
     for env_var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "api_key"):
         val = os.getenv(env_var, "").strip().strip('"').strip("'")

@@ -62,6 +62,14 @@ class DatabaseManager:
             with self.get_connection() as conn:
                 conn.execute("PRAGMA journal_mode = WAL;")
                 conn.executescript(schema_sql)
+                cols = {
+                    r["name"]
+                    for r in conn.execute("PRAGMA table_info(ai_messages)").fetchall()
+                }
+                if "sources_json" not in cols:
+                    conn.execute(
+                        "ALTER TABLE ai_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]';"
+                    )
         except sqlite3.Error as exc:
             raise DatabaseError(f"Failed to initialize database: {exc}") from exc
 
@@ -431,3 +439,137 @@ class DatabaseManager:
                 """,
                 (key, str(value), updated_at),
             )
+
+    # ------------------------------------------------------------------
+    # Multi-Conversation General AI Chat
+    # ------------------------------------------------------------------
+    def create_ai_conversation(self, title: str = "New Conversation") -> dict[str, Any]:
+        conv_id = str(uuid.uuid4())
+        now = _utc_now_iso()
+        clean_title = (title or "New Conversation").strip()[:120] or "New Conversation"
+        with self.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_conversations (id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (conv_id, clean_title, now, now),
+            )
+        return {"id": conv_id, "title": clean_title, "created_at": now, "updated_at": now}
+
+    def get_ai_conversation(self, conv_id: str) -> dict[str, Any] | None:
+        with self.get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM ai_conversations WHERE id = ?",
+                (conv_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def list_ai_conversations(self, search: str = "", limit: int = 40) -> list[dict[str, Any]]:
+        q = (search or "").strip()
+        with self.get_connection() as conn:
+            if q:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    """
+                    SELECT DISTINCT c.* FROM ai_conversations c
+                    LEFT JOIN ai_messages m ON m.conversation_id = c.id
+                    WHERE c.title LIKE ? OR m.content LIKE ?
+                    ORDER BY c.updated_at DESC
+                    LIMIT ?
+                    """,
+                    (like, like, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM ai_conversations
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def rename_ai_conversation(self, conv_id: str, title: str) -> dict[str, Any] | None:
+        clean_title = (title or "").strip()[:120]
+        if not clean_title:
+            return self.get_ai_conversation(conv_id)
+        now = _utc_now_iso()
+        with self.get_connection() as conn:
+            conn.execute(
+                "UPDATE ai_conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (clean_title, now, conv_id),
+            )
+        return self.get_ai_conversation(conv_id)
+
+    def delete_ai_conversation(self, conv_id: str) -> bool:
+        with self.get_connection() as conn:
+            cursor = conn.execute("DELETE FROM ai_conversations WHERE id = ?", (conv_id,))
+            return cursor.rowcount > 0
+
+    def add_ai_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        msg_id = str(uuid.uuid4())
+        now = _utc_now_iso()
+        sources_list = sources or []
+        sources_json = json.dumps(sources_list, ensure_ascii=False)
+        with self.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_messages (id, conversation_id, role, content, sources_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (msg_id, conversation_id, role, content, sources_json, now),
+            )
+            conn.execute(
+                "UPDATE ai_conversations SET updated_at = ? WHERE id = ?",
+                (now, conversation_id),
+            )
+        return {
+            "id": msg_id,
+            "conversation_id": conversation_id,
+            "role": role,
+            "content": content,
+            "sources": sources_list,
+            "created_at": now,
+        }
+
+    def get_ai_messages(self, conversation_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM ai_messages
+                WHERE conversation_id = ?
+                ORDER BY rowid ASC
+                LIMIT ?
+                """,
+                (conversation_id, limit),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                item["sources"] = json.loads(item.get("sources_json") or "[]")
+                out.append(item)
+            return out
+
+    def delete_last_assistant_message(self, conversation_id: str) -> bool:
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id FROM ai_messages
+                WHERE conversation_id = ? AND role = 'assistant'
+                ORDER BY rowid DESC
+                LIMIT 1
+                """,
+                (conversation_id,),
+            ).fetchone()
+            if not row:
+                return False
+            conn.execute("DELETE FROM ai_messages WHERE id = ?", (row["id"],))
+            return True

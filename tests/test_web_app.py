@@ -109,7 +109,9 @@ def test_serves_bootstrap_single_file_study_html(tmp_path: Path):
     assert '[data-bs-theme="dark"]' in home.text
     assert "/api/bootstrap" in home.text
     assert 'data-view="Study Studio"' in home.text
-    assert 'id="uiScaleGroup"' in home.text
+    assert 'id="uiScaleGroup"' not in home.text
+    assert 'data-scale=' not in home.text
+    assert 'clamp(' in home.text
     assert 'id="commandModal"' in home.text
     assert 'id="desktopDifficultyGroup"' not in home.text
     assert 'id="mobileDifficultyGroup"' not in home.text
@@ -131,17 +133,19 @@ def test_serves_bootstrap_single_file_study_html(tmp_path: Path):
     ):
         assert f'id="{removed_id}"' not in home.text
     assert 'id="settingsThemeGroup"' in home.text
-    assert 'id="settingsScaleGroup"' in home.text
+    assert 'id="settingsScaleGroup"' not in home.text
     assert 'id="saveSettingsBtn"' in home.text
     assert 'id="resetSettingsBtn"' in home.text
-    assert "<title>Study Bhooot - Just A Really Very Intelligent Study-mate</title>" in home.text
-    assert "Study Bhooot" in home.text
-    assert "Just A Really Very Intelligent Study-mate" in home.text
+    assert "<title>Study Buddy AI</title>" in home.text
+    assert "Study Buddy AI" in home.text
+    assert "Study Bhooot" not in home.text
     assert "Studdy Bosss" not in home.text
     assert "Your Hard Time Partner" not in home.text
+    assert 'id="sdaSplashOverlay"' in home.text
+    assert 'id="menuDrawerBtn"' in home.text
+    assert 'id="desktopSidebar"' not in home.text
     assert 'id="topRightLogoBtn"' not in home.text
     assert 'id="topRightLogoImg"' not in home.text
-    assert 'id="sidebarBrandLogo"' in home.text
     assert 'id="mobileBarLogo"' in home.text
     assert 'id="mobileDrawerLogo"' in home.text
     assert "🎓" not in home.text
@@ -175,23 +179,65 @@ def test_serves_bootstrap_single_file_study_html(tmp_path: Path):
     assert 'id="downloadSummaryBtn"' in home.text
     assert home.text.count('id="downloadSummaryPdfBtn"') == 1
     assert 'id="summaryLoadingCard"' in home.text
-    assert "sb-gemini-sparkle" in home.text
-    assert "sb-gemini-bar" in home.text
+    assert "sb-gemini-sparkle" not in home.text
+    assert "sb-gemini-bar" not in home.text
+    assert "Gemini is generating" not in home.text
+    assert "sb-buddy-loader-card" in home.text
+    assert "sb-buddy-orb" in home.text
+    assert "sb-buddy-bar" in home.text
+    assert "sb-buddy-dots" in home.text
+    assert 'id="quizLoadingCard"' in home.text
     assert 'id="voiceSummaryBtn"' in home.text
-    assert 'id="voiceCheatBtn"' in home.text
     assert 'id="quizQuestionVoiceBtn"' in home.text
     assert "quiz-review-voice-btn" in home.text
-    assert "tutor-voice-btn" in home.text
+    assert "chat-msg-voice-btn" in home.text
     assert "studio-voice-btn" in home.text
-    assert 'id="fcVoiceBtn"' in home.text
     assert "toggleVoiceSpeech" in home.text
     assert "playVoiceAudioFallback" in home.text
     assert "/api/voice" in home.text
     assert "setSummaryLoading" in home.text
     assert "/api/summary/pdf" in home.text
     assert 'id="quizCustomPrompt"' in home.text
-    assert 'id="fcCustomPrompt"' in home.text
-    assert 'id="cheatCustomPrompt"' in home.text
+    assert "understands Hindi, Gujarati" not in home.text
+    assert "Start a conversation in Hindi, Gujarati, or English" not in home.text
+    for polish_id in (
+        "studioClearChatBtn",
+        "studioSearchCount",
+        "studioErrorAlert",
+        "summaryErrorAlert",
+        "quizErrorAlert",
+        "copySummaryBtn",
+        "clearSelectedFilesBtn",
+        "chatClearAttachBtn",
+    ):
+        assert f'id="{polish_id}"' in home.text
+    assert 'id="chatDocSelect"' in home.text
+    for removed_view in ("Ask AI Tutor", "Flashcards", "Focus Studio", "AI Writing", "AI Coding", "AI Business"):
+        assert f'data-view="{removed_view}"' not in home.text
+    assert 'data-view="AI Chat"' in home.text
+    for new_id in (
+        "chatNewConvBtn",
+        "chatModeSelect",
+        "chatModelSelect",
+        "chatWritingTask",
+        "chatCodingAction",
+        "chatBusinessTask",
+    ):
+        assert f'id="{new_id}"' in home.text
+    for removed_old_id in (
+        "tutorChatThread",
+        "tutorScopeSelect",
+        "flashcardsArea",
+        "fcBuildBtn",
+        "cheatDocSelect",
+        "extractCheatBtn",
+        "focusStartBtn",
+        "plannerAddForm",
+        "writingGenerateBtn",
+        "codingGenerateBtn",
+        "businessGenerateBtn",
+    ):
+        assert f'id="{removed_old_id}"' not in home.text
     assert ".btn-primary:hover:not(:disabled)" in home.text
     assert ".btn-outline-secondary:hover:not(:disabled)" in home.text
 
@@ -228,8 +274,8 @@ def test_full_api_workflow_upload_summary_quiz_tutor_flashcards_settings(tmp_pat
 
     boot = client.get("/api/bootstrap")
     assert boot.status_code == 200
-    assert boot.json()["app"]["title"] == "Study Bhooot"
-    assert boot.json()["app"]["subtitle"] == "Just A Really Very Intelligent Study-mate"
+    assert boot.json()["app"]["title"] == "Study Buddy AI"
+    assert boot.json()["app"]["subtitle"] == "AI EdTech Tutor"
     assert boot.json()["config"]["max_upload_size_mb"] == 250
     assert boot.json()["preferences"]["gemini_configured"] is True
 
@@ -335,10 +381,15 @@ def test_full_api_workflow_upload_summary_quiz_tutor_flashcards_settings(tmp_pat
 
     q_sub = client.post(
         "/api/quiz/submit",
-        json={"quiz_id": quiz["quiz_id"], "questions": quiz["questions"], "user_answers": {"0": "A"}},
+        json={
+            "quiz_id": quiz["quiz_id"],
+            "questions": [{**quiz["questions"][0], "correct_answer": "B"}],
+            "user_answers": {"0": "A"},
+        },
     )
     assert q_sub.status_code == 200
     assert q_sub.json()["score_percentage"] == 100.0
+    assert q_sub.json()["review"][0]["correct_answer"] == "A"
     result_id = q_sub.json()["result_id"]
 
     perf = client.get("/api/performance")
@@ -456,7 +507,7 @@ def test_summary_pdf_exporter_multipage_parses_cleanly():
     assert len(reader.pages) >= 2
     first_text = reader.pages[0].extract_text()
     last_text = reader.pages[-1].extract_text()
-    assert "Study Bhooot - AI Summary" in first_text
+    assert "Study Buddy AI - Summary" in first_text
     assert "Neural Networks Summary" in first_text
     assert "Concept 1:" in first_text
     assert f"Page {len(reader.pages)} of {len(reader.pages)}" in last_text
@@ -581,6 +632,9 @@ def test_multilingual_prompt_understanding_hindi_gujarati_english():
     assert infer_requested_output_language("આ નોટ્સ સમજાવો") == "Gujarati"
     assert infer_requested_output_language("हिंदी में समझाओ") == "Hindi"
     assert infer_requested_output_language("Explain in Gujarati cleanly") == "Gujarati"
+    assert infer_requested_output_language("Explain in Spanish please") == "Spanish"
+    assert infer_requested_output_language("こんにちは、簡単に説明して") == "Japanese"
+    assert infer_requested_output_language("اشرح هذا باختصار") == "Arabic / Urdu"
     assert infer_requested_output_language("Give a short overview") == ""
 
     guj_summary_prompt = build_summary_prompt(
@@ -599,3 +653,148 @@ def test_multilingual_prompt_understanding_hindi_gujarati_english():
         difficulty="Beginner",
     )
     assert "Hindi" in hi_tutor_prompt
+
+
+def test_ai_chat_writing_coding_business_endpoints(tmp_path: Path):
+    client, gemini_svc = _make_test_client(tmp_path)
+    gemini_svc.generate_text.return_value = "```python\ndef add(a, b):\n    return a + b\n```"
+
+    # 1. AI Chat send, list/search, rename, regenerate, delete
+    chat1 = client.post(
+        "/api/chat/send",
+        json={"message": "Write a Python add function", "attachment_text": "# helper file"},
+    )
+    assert chat1.status_code == 200
+    conv_id = chat1.json()["conversation"]["id"]
+    assert len(chat1.json()["messages"]) == 2
+
+    listed = client.get("/api/chat/conversations?search=Python")
+    assert listed.status_code == 200
+    assert len(listed.json()["conversations"]) == 1
+
+    renamed = client.patch(f"/api/chat/conversations/{conv_id}", json={"title": "Python Helpers"})
+    assert renamed.status_code == 200
+    assert renamed.json()["conversation"]["title"] == "Python Helpers"
+
+    regen = client.post("/api/chat/send", json={"conversation_id": conv_id, "regenerate": True})
+    assert regen.status_code == 200
+    assert len(regen.json()["messages"]) == 2
+
+    deleted = client.delete(f"/api/chat/conversations/{conv_id}")
+    assert deleted.status_code == 200
+    assert deleted.json()["conversations"] == []
+
+    # 1b. AI Chat with RAG Study Note Grounding (integrated Ask AI Tutor)
+    up = client.post(
+        "/api/documents/upload",
+        files=[("files", ("rag_notes.txt", b"Gradient descent minimizes the loss function.", "text/plain"))],
+    )
+    assert up.status_code == 200
+    doc_id = up.json()["uploaded"][0]["id"]
+    rag_chat = client.post(
+        "/api/chat/send",
+        json={
+            "message": "What does gradient descent minimize?",
+            "rag_mode": "doc",
+            "document_id": doc_id,
+        },
+    )
+    assert rag_chat.status_code == 200
+    assert rag_chat.json()["sources"][0]["filename"] == "rag_notes.txt"
+    assert rag_chat.json()["messages"][1]["sources"][0]["page_number"] == 1
+
+    # 1c. Unified AI Chat with specialist mode + model selection
+    mode_chat = client.post(
+        "/api/chat/send",
+        json={
+            "message": "Write a Python binary search function",
+            "chat_mode": "AI Coding",
+            "model_name": "gemini-2.5-pro",
+            "task_options": {"coding_action": "Generate Code", "coding_language": "Python"},
+        },
+    )
+    assert mode_chat.status_code == 200
+    assert mode_chat.json()["chat_mode"] == "AI Coding"
+    assert mode_chat.json()["model_name"] == "gemini-2.5-pro"
+
+    # 2. Writing Assistant
+    w_ok = client.post(
+        "/api/writing/generate",
+        json={"task_type": "Email", "content": "Request internship certificate", "tone": "Professional"},
+    )
+    assert w_ok.status_code == 200
+    assert "content" in w_ok.json()
+    assert client.post("/api/writing/generate", json={"content": "   "}).status_code == 400
+
+    # 3. Coding Assistant
+    c_ok = client.post(
+        "/api/coding/generate",
+        json={"action": "Generate Code", "language": "Python", "code_or_prompt": "Binary search"},
+    )
+    assert c_ok.status_code == 200
+    assert "def add" in c_ok.json()["content"]
+    assert client.post("/api/coding/generate", json={"code_or_prompt": "   "}).status_code == 400
+
+    # 4. Business Assistant
+    b_ok = client.post(
+        "/api/business/generate",
+        json={"task_type": "Marketing Ideas", "context_text": "Launch Study Buddy AI for colleges"},
+    )
+    assert b_ok.status_code == 200
+    assert "content" in b_ok.json()
+    assert client.post("/api/business/generate", json={"context_text": "   "}).status_code == 400
+
+
+def test_gemini_service_transient_retry_and_fallback():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from services.gemini_service import GeminiService
+
+    svc = GeminiService(api_key="test-key-123456", model_name="gemini-2.5-flash")
+    assert GeminiService._is_transient_error(RuntimeError("503 UNAVAILABLE"))
+    assert svc._is_transient_error(RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert not svc._is_transient_error(ValueError("Invalid argument"))
+
+    calls: list[str] = []
+
+    class _FakeModels:
+        def generate_content(self, model: str, contents: str, config):
+            calls.append(model)
+            if len(calls) < 3:
+                raise RuntimeError("503 high demand")
+            return SimpleNamespace(text="Recovered OK")
+
+    fake_client = SimpleNamespace(models=_FakeModels())
+    with patch.object(svc, "_get_client", return_value=fake_client), patch("services.gemini_service.time.sleep"):
+        out = svc.generate_text("Say OK")
+    assert out == "Recovered OK"
+    assert calls == ["gemini-2.5-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
+
+
+def test_gemini_service_builds_multiturn_contents():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from services.gemini_service import GeminiService
+
+    svc = GeminiService(api_key="test-key-123456", model_name="gemini-2.5-flash")
+    captured = {}
+
+    class _FakeModels:
+        def generate_content(self, model: str, contents, config):
+            captured["contents"] = contents
+            captured["system_instruction"] = getattr(config, "system_instruction", None)
+            return SimpleNamespace(text="Sure! Here is a friendly follow-up.")
+
+    fake_client = SimpleNamespace(models=_FakeModels())
+    msgs = [
+        {"role": "user", "content": "Hi!"},
+        {"role": "assistant", "content": "Hello! How can I help?"},
+        {"role": "user", "content": "Explain lists in Python."},
+    ]
+    with patch.object(svc, "_get_client", return_value=fake_client):
+        reply = svc.generate_text("fallback", system_instruction="Be conversational", messages=msgs)
+
+    assert "friendly follow-up" in reply
+    assert isinstance(captured["contents"], list)
+    assert [c.role for c in captured["contents"]] == ["user", "model", "user"]
+    assert captured["system_instruction"] == "Be conversational"

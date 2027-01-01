@@ -109,44 +109,87 @@ class QuizService:
         questions_subset: list[dict[str, Any]],
         label: str = "Retake",
     ) -> dict[str, Any]:
-        """Create a persisted retake quiz (full or incorrect-questions-only)."""
+        """Create a retake using only questions stored for the source quiz."""
         if not questions_subset:
             raise QuizServiceError("No questions available for retake.")
 
-        quiz_name = f"{source_quiz['document_name']} ({label} - {len(questions_subset)}Q)"
+        source_id = str(source_quiz.get("quiz_id", "")).strip()
+        stored_source = self.db.get_quiz(source_id) if source_id else None
+        if not stored_source:
+            raise QuizServiceError("Source quiz was not found.")
+
+        canonical_questions = {
+            question["question"]: question
+            for question in stored_source["questions"]
+            if isinstance(question, dict) and isinstance(question.get("question"), str)
+        }
+        selected_questions: list[dict[str, Any]] = []
+        seen_questions: set[str] = set()
+        for question in questions_subset:
+            if not isinstance(question, dict):
+                raise QuizServiceError("Retake questions must match the source quiz.")
+            question_text = question.get("question")
+            if not isinstance(question_text, str) or question_text not in canonical_questions:
+                raise QuizServiceError("Retake questions must match the source quiz.")
+            if question_text in seen_questions:
+                raise QuizServiceError("Retake questions cannot contain duplicates.")
+            seen_questions.add(question_text)
+            selected_questions.append(canonical_questions[question_text])
+
+        quiz_name = f"{stored_source['document_name']} ({label} - {len(selected_questions)}Q)"
         quiz_id = self.db.create_quiz(
             quiz_name=quiz_name,
-            document_id=source_quiz["document_id"],
-            difficulty=source_quiz["difficulty"],
-            questions=questions_subset,
+            document_id=stored_source["document_id"],
+            difficulty=stored_source["difficulty"],
+            questions=selected_questions,
         )
         return {
             "quiz_id": quiz_id,
             "quiz_name": quiz_name,
-            "document_id": source_quiz["document_id"],
-            "document_name": source_quiz["document_name"],
-            "difficulty": source_quiz["difficulty"],
-            "total_questions": len(questions_subset),
-            "questions": questions_subset,
+            "document_id": stored_source["document_id"],
+            "document_name": stored_source["document_name"],
+            "difficulty": stored_source["difficulty"],
+            "total_questions": len(selected_questions),
+            "questions": selected_questions,
         }
 
     def grade_and_save_quiz(
         self,
         quiz_id: str,
-        questions: list[dict[str, Any]],
-        user_answers: dict[int, str],
+        user_answers: dict[int | str, str],
     ) -> dict[str, Any]:
-        """Grade user answers against quiz answer keys and store in SQLite."""
+        """Grade answers against the quiz stored in SQLite and save the attempt."""
+        quiz = self.db.get_quiz(quiz_id)
+        if not quiz:
+            raise QuizServiceError("Quiz was not found.")
+        questions = quiz.get("questions")
+        if not isinstance(questions, list) or not questions:
+            raise QuizServiceError("Quiz has no questions to grade.")
+        if not isinstance(user_answers, dict):
+            raise QuizServiceError("Quiz answers must be provided as an object.")
+
         total = len(questions)
-        if total == 0:
-            raise QuizServiceError("Cannot grade an empty quiz.")
 
         correct_count = 0
         answer_records: list[dict[str, Any]] = []
         detailed_review: list[dict[str, Any]] = []
+        normalized_answers: dict[int, str] = {}
+        for raw_index, raw_answer in user_answers.items():
+            try:
+                index = int(raw_index)
+            except (TypeError, ValueError) as exc:
+                raise QuizServiceError("Quiz answer indexes must be valid question numbers.") from exc
+            if index < 0 or index >= total or index in normalized_answers:
+                raise QuizServiceError("Quiz answers contain an invalid or duplicate question number.")
+            if not isinstance(raw_answer, str):
+                raise QuizServiceError("Quiz answers must be option letters.")
+            selected = raw_answer.strip().upper()
+            if selected and selected not in {"A", "B", "C", "D"}:
+                raise QuizServiceError("Quiz answers must be A, B, C, or D.")
+            normalized_answers[index] = selected
 
         for idx, q in enumerate(questions):
-            selected = str(user_answers.get(idx, "")).strip().upper() or "NONE"
+            selected = normalized_answers.get(idx, "") or "NONE"
             correct = str(q["correct_answer"]).strip().upper()
             is_correct = selected == correct
             if is_correct:

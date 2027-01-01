@@ -393,8 +393,12 @@ _SCRIPT_RANGES = (
     ("Telugu", 0x0C00, 0x0C7F),
     ("Kannada", 0x0C80, 0x0CFF),
     ("Malayalam", 0x0D00, 0x0D7F),
+    ("Odia", 0x0B00, 0x0B7F),
     ("Arabic / Urdu", 0x0600, 0x06FF),
+    ("Hebrew", 0x0590, 0x05FF),
     ("Cyrillic", 0x0400, 0x04FF),
+    ("Greek", 0x0370, 0x03FF),
+    ("Thai", 0x0E00, 0x0E7F),
     ("Chinese", 0x4E00, 0x9FFF),
     ("Japanese", 0x3040, 0x30FF),
     ("Korean", 0xAC00, 0xD7AF),
@@ -425,9 +429,32 @@ _OUTPUT_LANG_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("English", _compile_multilingual_pattern(("english", "angreji"), ("अंग्रेजी", "अंग्रेज़ी", "અંગ્રેજી"))),
     ("Marathi", _compile_multilingual_pattern(("marathi",), ("मराठी",))),
     ("Bengali", _compile_multilingual_pattern(("bengali", "bangla"), ("বাংলা",))),
-    ("Tamil", _compile_multilingual_pattern(("tamil",), ("தமிழ்",))),
+    ("Tamil", _compile_multilingual_pattern(("tamil", "tanglish"), ("தமிழ்",))),
     ("Telugu", _compile_multilingual_pattern(("telugu",), ("తెలుగు",))),
+    ("Kannada", _compile_multilingual_pattern(("kannada",), ("ಕನ್ನಡ",))),
+    ("Malayalam", _compile_multilingual_pattern(("malayalam",), ("മലയാളം",))),
     ("Punjabi", _compile_multilingual_pattern(("punjabi",), ("ਪੰਜਾਬੀ",))),
+    ("Odia", _compile_multilingual_pattern(("odia", "oriya"), ("ଓଡ଼ିଆ",))),
+    ("Urdu", _compile_multilingual_pattern(("urdu",), ("اردو",))),
+    ("Spanish", _compile_multilingual_pattern(("spanish", "espanol", "spanglish"), ("español",))),
+    ("French", _compile_multilingual_pattern(("french", "francais"), ("français",))),
+    ("German", _compile_multilingual_pattern(("german", "deutsch"), ())),
+    ("Italian", _compile_multilingual_pattern(("italian", "italiano"), ())),
+    ("Portuguese", _compile_multilingual_pattern(("portuguese", "portugues"), ("português",))),
+    ("Dutch", _compile_multilingual_pattern(("dutch", "nederlands"), ())),
+    ("Russian", _compile_multilingual_pattern(("russian",), ("русский",))),
+    ("Arabic", _compile_multilingual_pattern(("arabic",), ("العربية",))),
+    ("Japanese", _compile_multilingual_pattern(("japanese", "nihongo"), ("日本語",))),
+    ("Korean", _compile_multilingual_pattern(("korean", "hangul"), ("한국어",))),
+    ("Chinese", _compile_multilingual_pattern(("chinese", "mandarin", "cantonese"), ("中文", "汉语", "漢語"))),
+    ("Turkish", _compile_multilingual_pattern(("turkish",), ("türkçe",))),
+    ("Indonesian", _compile_multilingual_pattern(("indonesian", "bahasa"), ())),
+    ("Vietnamese", _compile_multilingual_pattern(("vietnamese",), ("tiếng việt",))),
+    ("Thai", _compile_multilingual_pattern(("thai",), ("ภาษาไทย",))),
+    ("Polish", _compile_multilingual_pattern(("polish",), ("polski",))),
+    ("Greek", _compile_multilingual_pattern(("greek",), ("ελληνικά",))),
+    ("Persian", _compile_multilingual_pattern(("persian", "farsi"), ("فارسی",))),
+    ("Swahili", _compile_multilingual_pattern(("swahili", "kiswahili"), ())),
 )
 
 
@@ -463,22 +490,28 @@ def infer_requested_output_language(prompt_text: str | None) -> str:
 
 
 def build_multilingual_prompt_rule(user_prompt: str | None = "", notes_content: str = "") -> str:
-    """Return consistent multilingual understanding + output language guidance."""
+    """Return consistent all-language understanding + natural Gemini-like output language guidance."""
     requested = infer_requested_output_language(user_prompt)
     lang_hint = detect_document_language_hint(notes_content)
     hint_clause = f" (detected script: {lang_hint})" if lang_hint else ""
     if requested:
         return (
             "MULTILINGUAL LANGUAGE RULE:\n"
-            "- Understand student prompts in any language (Hindi, Gujarati, Hinglish, Gujlish, English, or others).\n"
-            f"- The student requested or wrote their prompt in **{requested}**. Write the response (headings, explanations, definitions, and answers) in clear **{requested}** while preserving technical/code identifiers accurately."
+            "- Fluently understand and converse in ANY language or script worldwide (English, Hindi, Gujarati, Hinglish, Gujlish, Marathi, Tamil, Telugu, Bengali, Spanish, French, German, Arabic, Japanese, Korean, Chinese, Portuguese, Russian, and all others).\n"
+            f"- The user requested or wrote their prompt in **{requested}**. Write the response (headings, explanations, definitions, and answers) warmly and naturally in **{requested}** while keeping technical/code identifiers accurate."
+        )
+    if (notes_content or "").strip():
+        return (
+            "LANGUAGE RULE:\n"
+            "- Fluently understand prompts in ANY language worldwide (including Hindi, Gujarati, Hinglish, Gujlish, Spanish, French, German, Arabic, Japanese, Chinese, etc.).\n"
+            f"- Detect the primary language of the STUDY NOTES CONTENT{hint_clause}.\n"
+            "- Respond in THAT EXACT SAME LANGUAGE for the entire output (including headings, section titles, definitions, key concepts, keywords, and exam points), unless the user's prompt is written in or explicitly asks for another language—in which case match the user's language naturally.\n"
+            "- Do NOT translate non-English study notes into English by default."
         )
     return (
         "LANGUAGE RULE:\n"
-        "- Understand student prompts in any language (Hindi, Gujarati, Hinglish, Gujlish, English, or others).\n"
-        f"- Detect the primary language of the STUDY NOTES CONTENT{hint_clause}.\n"
-        "- Respond in THAT EXACT SAME LANGUAGE for the entire output (including headings, section titles, definitions, key concepts, keywords, and exam points), unless the student's prompt explicitly asks for a different output language.\n"
-        "- Do NOT translate non-English study notes into English by default."
+        "- Fluently understand and converse in ANY language or script worldwide (including mixed/Romanized forms like Hinglish or Gujlish).\n"
+        "- Automatically detect the language the user wrote in (or explicitly requested) and respond warmly, naturally, and fluently in THAT EXACT SAME LANGUAGE, just like a native Gemini conversation."
     )
 
 
@@ -519,7 +552,8 @@ def build_summary_prompt(
     requested_lang = infer_requested_output_language(user_prompt)
     section_lang_note = requested_lang or "the notes' language"
 
-    return f"""You are Study Bhooot, an expert AI EdTech Tutor.
+    return f"""You are Study Buddy AI, a warm, friendly, and encouraging AI EdTech Tutor.
+Write with a friendly, approachable, easy-to-follow tone so learning feels welcoming and clear.
 
 STRICT GROUNDING RULE:
 - Base your summary ONLY on the provided study notes below from "{document_name}".
@@ -559,7 +593,8 @@ def build_quiz_prompt(
     custom_focus = (user_prompt or "").strip()
     focus_line = f"\n6. Adapt to the student's prompt request: {custom_focus}" if custom_focus else ""
     lang_rule = build_multilingual_prompt_rule(user_prompt, notes_content)
-    return f"""You are an expert educational assessment designer for Study Bhooot.
+    return f"""You are a warm, friendly educational assessment designer for Study Buddy AI.
+Keep each explanation encouraging, crystal-clear, and student-friendly.
 
 TASK:
 Generate exactly {num_questions} unique Multiple Choice Questions (MCQs) strictly from the study notes below ("{document_name}").
@@ -645,22 +680,21 @@ def build_rag_tutor_prompt(
     )
 
     tutor_lang_rule = build_multilingual_prompt_rule(question, context_text)
-    return f"""You are Study Bhooot, a warm, patient, and accurate AI EdTech Tutor.
+    return f"""You are Study Buddy AI, a warm, friendly, conversational AI Study Partner (just like talking with Gemini or ChatGPT).
 
 STUDENT DIFFICULTY LEVEL: {difficulty}
 {diff_guide}
 
 {tutor_lang_rule}
 
-CRITICAL INSTRUCTIONS:
-1. Understand student questions in any language (Hindi, Gujarati, Hinglish, Gujlish, English, or others) and respond naturally in the student's language or the notes' language.
-2. Answer PRIMARILY from the RETRIEVED STUDY NOTES below. Do NOT fabricate or assume textbook details not present in the notes.
-3. If the retrieved notes do NOT contain enough information to answer the question, state clearly (in the response language) that the uploaded notes do not contain sufficient information to answer directly.
-4. Clearly separate what comes from the student's uploaded notes from any general explanation:
-   - Start with **From Your Notes** (and cite the source filename and page number inline, e.g., `[filename, p. 2]`).
-   - {general_rule}
-5. {example_rule}
-6. Respect conversation continuity for follow-up questions.
+CONVERSATION & GROUNDING GUIDELINES:
+1. Reply in a natural, engaging, friendly conversation style in ANY language worldwide (matching the student's language or the notes' language).
+2. Ground factual explanations primarily in the RETRIEVED STUDY NOTES below—do NOT invent textbook facts not supported by the notes.
+3. Weave inline source citations naturally right into your conversational explanation (for example, `[filename, p. 2]`) rather than sounding like a stiff report.
+4. {general_rule} Keep any extra general intuition clearly distinguished as a friendly tip or quick note so the student knows what came directly from their notes vs. extra analogy.
+5. If the retrieved notes do not contain enough detail to answer directly, say so kindly and helpfully in the student's language, and suggest what they could upload or ask next.
+6. {example_rule}
+7. Maintain natural multi-turn continuity with the conversation history, and when helpful, close with a friendly follow-up question or offer to quiz/give another example.
 
 RECENT CONVERSATION:
 {history_text}
@@ -671,4 +705,4 @@ RETRIEVED STUDY NOTES:
 STUDENT QUESTION:
 {question}
 
-Respond clearly in Markdown."""
+Respond warmly and naturally in clean Markdown."""

@@ -98,7 +98,6 @@ def test_quiz_generation_retries_and_grading(tmp_path: Path):
     # Grade: 1 correct, 1 wrong -> 50%
     result = quiz_svc.grade_and_save_quiz(
         quiz_id=quiz["quiz_id"],
-        questions=quiz["questions"],
         user_answers={0: "A", 1: "A"},
     )
     assert result["correct_answers"] == 1
@@ -116,10 +115,28 @@ def test_quiz_generation_retries_and_grading(tmp_path: Path):
     wrong_qs = [item["raw_question"] for item in result["review"] if not item["is_correct"]]
     retake = quiz_svc.create_retake_quiz(
         source_quiz={"quiz_id": quiz["quiz_id"], "document_id": doc["id"], "document_name": "hardware.txt", "difficulty": "Easy"},
-        questions_subset=wrong_qs,
+        questions_subset=[
+            {**wrong_qs[0], "correct_answer": "A", "explanation": "Forged answer key."}
+        ],
         label="Incorrect Retry",
     )
     assert retake["total_questions"] == 1
+    assert retake["questions"][0]["correct_answer"] == "C"
+    assert retake["questions"][0]["explanation"] == "RAM loses its contents when power is turned off."
+    retake_result = quiz_svc.grade_and_save_quiz(
+        quiz_id=retake["quiz_id"],
+        user_answers={"0": "C"},
+    )
+    assert retake_result["score_percentage"] == 100.0
+
+    with pytest.raises(QuizServiceError, match="Quiz was not found"):
+        quiz_svc.grade_and_save_quiz("unknown-quiz", user_answers={})
+
+    with pytest.raises(QuizServiceError, match="invalid or duplicate"):
+        quiz_svc.grade_and_save_quiz(
+            quiz_id=quiz["quiz_id"],
+            user_answers={"0": "A", "00": "A"},
+        )
 
     # Exhausting retries raises QuizServiceError
     mock_gemini.generate_json.side_effect = ["bad", "bad", "bad"]

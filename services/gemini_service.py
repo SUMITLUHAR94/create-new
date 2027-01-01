@@ -57,6 +57,7 @@ class GeminiService:
                 self._cached_key = key
             return self._cached_client
 
+    @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
         msg = str(exc).lower()
         return any(
@@ -64,25 +65,61 @@ class GeminiService:
             for token in ("503", "unavailable", "429", "resource_exhausted", "high demand", "overloaded")
         )
 
+    @staticmethod
+    def _build_contents(
+        prompt: str,
+        messages: list[dict[str, str]] | None = None,
+    ) -> str | list[types.Content]:
+        """Convert chat message dicts into alternating Gemini types.Content turns when provided."""
+        if not messages:
+            return prompt
+
+        turns: list[dict[str, str]] = []
+        for item in messages:
+            text = str(item.get("content") or "").strip()
+            if not text:
+                continue
+            raw_role = str(item.get("role") or "user").strip().lower()
+            role = "model" if raw_role in ("assistant", "model") else "user"
+            if turns and turns[-1]["role"] == role:
+                turns[-1]["text"] += f"\n\n{text}"
+            else:
+                turns.append({"role": role, "text": text})
+
+        if not turns:
+            return prompt
+
+        return [
+            types.Content(
+                role=t["role"],
+                parts=[types.Part.from_text(text=t["text"])],
+            )
+            for t in turns
+        ]
+
     def _generate_content(
         self,
         prompt: str,
         config: types.GenerateContentConfig,
         error_label: str,
         empty_message: str,
+        model_name: str | None = None,
+        messages: list[dict[str, str]] | None = None,
     ) -> str:
         """Call Gemini with short retry + lightweight fallback on transient demand spikes."""
         client = self._get_client()
-        candidates: list[str] = [self.model_name, self.model_name]
-        if self.model_name != "gemini-2.5-flash-lite":
-            candidates.append("gemini-2.5-flash-lite")
+        primary_model = (model_name or self.model_name).strip() or self.model_name
+        candidates: list[str] = [primary_model, primary_model]
+        if primary_model != "gemini-3.5-flash-lite":
+            candidates.append("gemini-3.5-flash-lite")
+        contents_payload = self._build_contents(prompt, messages)
 
         last_exc: Exception | None = None
         for attempt, model in enumerate(candidates):
             try:
                 response = client.models.generate_content(
                     model=model,
-                    contents=prompt,
+                    contents=contents_payload,
                     config=config,
                 )
                 text = getattr(response, "text", None)
@@ -99,13 +136,25 @@ class GeminiService:
                 raise GeminiAPIError(f"{error_label}: {exc}") from exc
         raise GeminiAPIError(f"{error_label}: {last_exc}")
 
-    def generate_text(self, prompt: str, temperature: float = 0.3) -> str:
+    def generate_text(
+        self,
+        prompt: str,
+        temperature: float = 0.3,
+        model_name: str | None = None,
+        system_instruction: str | None = None,
+        messages: list[dict[str, str]] | None = None,
+    ) -> str:
         """Generate a Markdown/text response from Gemini."""
+        config_kwargs: dict = {"temperature": temperature}
+        if system_instruction and system_instruction.strip():
+            config_kwargs["system_instruction"] = system_instruction.strip()
         return self._generate_content(
             prompt=prompt,
-            config=types.GenerateContentConfig(temperature=temperature),
+            config=types.GenerateContentConfig(**config_kwargs),
             error_label="Gemini text generation failed",
             empty_message="Gemini returned an empty response.",
+            model_name=model_name,
+            messages=messages,
         )
 
     def generate_json(self, prompt: str, temperature: float = 0.2) -> str:

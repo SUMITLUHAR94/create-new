@@ -37,6 +37,17 @@ from config import (
 )
 from database.db import DatabaseManager
 from services.analytics_service import AnalyticsService
+from services.assistant_service import (
+    AI_MODELS,
+    BUSINESS_TASKS,
+    CHAT_MODES,
+    CODING_ACTIONS,
+    CODING_LANGUAGES,
+    WRITING_TASKS,
+    WRITING_TONES,
+    AssistantService,
+    AssistantServiceError,
+)
 from services.chroma_service import ChromaService
 from services.document_service import (
     DocumentProcessingError,
@@ -76,6 +87,7 @@ class ServiceContainer:
     quiz_service: QuizService
     rag_service: RAGService
     voice_service: VoiceService = field(default_factory=VoiceService)
+    assistant_service: AssistantService | None = None
 
 
 def build_services(
@@ -119,7 +131,18 @@ def build_services(
         quiz_service=quiz_service,
         rag_service=rag_service,
         voice_service=VoiceService(),
+        assistant_service=AssistantService(db=db, gemini_service=gemini_service, rag_service=rag_service),
     )
+
+
+def _get_assistant(services: ServiceContainer) -> AssistantService:
+    if services.assistant_service is None:
+        services.assistant_service = AssistantService(
+            db=services.db,
+            gemini_service=services.gemini_service,
+            rag_service=services.rag_service,
+        )
+    return services.assistant_service
 
 
 def _get_services(request: Request) -> ServiceContainer:
@@ -136,9 +159,9 @@ def _read_preferences(services: ServiceContainer) -> dict[str, Any]:
     theme = db.get_setting("theme", "Light")
     if theme not in ("Light", "Dark"):
         theme = "Light"
-    ui_scale = db.get_setting("ui_scale", "normal")
-    if ui_scale not in ("compact", "normal", "large"):
-        ui_scale = "normal"
+    ui_scale = db.get_setting("ui_scale", "auto")
+    if ui_scale not in ("auto", "compact", "normal", "large"):
+        ui_scale = "auto"
     return {
         "default_difficulty": diff,
         "theme": theme,
@@ -180,6 +203,22 @@ async def _parse_json(request: Request) -> dict[str, Any]:
         return {}
 
 
+async def _read_limited_upload(upload: Any, filename: str) -> bytes:
+    """Read an upload incrementally, stopping as soon as it exceeds the configured limit."""
+    chunks: list[bytes] = []
+    total_size = 0
+    while True:
+        chunk = await upload.read(min(1024 * 1024, MAX_UPLOAD_SIZE_BYTES - total_size + 1))
+        if not chunk:
+            return b"".join(chunks)
+        total_size += len(chunk)
+        if total_size > MAX_UPLOAD_SIZE_BYTES:
+            raise ValidationError(
+                f"File '{filename}' exceeds the maximum upload size of {MAX_UPLOAD_SIZE_MB} MB."
+            )
+        chunks.append(chunk)
+
+
 # ----------------------------------------------------------------------
 # Page & Bootstrap Endpoints
 # ----------------------------------------------------------------------
@@ -209,6 +248,13 @@ async def api_bootstrap(request: Request) -> JSONResponse:
                 "quiz_difficulties": QUIZ_DIFFICULTIES,
                 "quiz_question_counts": QUIZ_QUESTION_COUNTS,
                 "summary_types": SUMMARY_TYPES,
+                "chat_modes": list(CHAT_MODES),
+                "ai_models": list(AI_MODELS),
+                "writing_tasks": list(WRITING_TASKS),
+                "writing_tones": list(WRITING_TONES),
+                "coding_actions": list(CODING_ACTIONS),
+                "coding_languages": list(CODING_LANGUAGES),
+                "business_tasks": list(BUSINESS_TASKS),
                 "max_upload_size_mb": MAX_UPLOAD_SIZE_MB,
             },
             "preferences": _read_preferences(services),
@@ -256,9 +302,9 @@ async def api_upload_documents(request: Request) -> JSONResponse:
                 "error",
                 f"File '{filename}' exceeds the maximum upload size of {MAX_UPLOAD_SIZE_MB} MB.",
             )
-        file_bytes = await item.read()
         async with sem:
             try:
+                file_bytes = await _read_limited_upload(item, filename)
                 record = await run_in_threadpool(
                     services.document_service.process_upload,
                     filename=filename,
@@ -481,18 +527,15 @@ async def api_submit_quiz(request: Request) -> JSONResponse:
     services = _get_services(request)
     body = await _parse_json(request)
     quiz_id = str(body.get("quiz_id", "")).strip()
-    questions = body.get("questions") or []
-    raw_answers = body.get("user_answers") or {}
+    raw_answers = body.get("user_answers", {})
 
-    if not quiz_id or not isinstance(questions, list) or not questions:
+    if not quiz_id or not isinstance(raw_answers, dict):
         return JSONResponse({"error": "Invalid quiz submission payload."}, status_code=400)
 
-    user_answers = {int(k): str(v) for k, v in raw_answers.items()}
     try:
         result = services.quiz_service.grade_and_save_quiz(
             quiz_id=quiz_id,
-            questions=questions,
-            user_answers=user_answers,
+            user_answers=raw_answers,
         )
         return JSONResponse(result)
     except QuizServiceError as exc:
@@ -706,7 +749,7 @@ async def api_save_settings(request: Request) -> JSONResponse:
     if "theme" in body and body["theme"] in ("Light", "Dark"):
         db.set_setting("theme", str(body["theme"]))
 
-    if "ui_scale" in body and body["ui_scale"] in ("compact", "normal", "large"):
+    if "ui_scale" in body and body["ui_scale"] in ("auto", "compact", "normal", "large"):
         db.set_setting("ui_scale", str(body["ui_scale"]))
 
     return JSONResponse({"preferences": _read_preferences(services)})
@@ -742,6 +785,152 @@ async def api_tts_voice(request: Request) -> Response:
         )
     except VoiceServiceError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
+
+
+# ----------------------------------------------------------------------
+# AI Chat, Writing, Coding & Business Endpoints
+# ----------------------------------------------------------------------
+async def api_chat_list_conversations(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    search = str(request.query_params.get("search", "")).strip()
+    convs = services.db.list_ai_conversations(search=search)
+    return JSONResponse({"conversations": convs})
+
+
+async def api_chat_create_conversation(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    body = await _parse_json(request)
+    title = str(body.get("title", "New Conversation")).strip() or "New Conversation"
+    conv = services.db.create_ai_conversation(title=title)
+    return JSONResponse({"conversation": conv})
+
+
+async def api_chat_rename_conversation(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    conv_id = request.path_params["conv_id"]
+    body = await _parse_json(request)
+    title = str(body.get("title", "")).strip()
+    if not title:
+        return JSONResponse({"error": "Conversation title cannot be empty."}, status_code=400)
+    conv = services.db.rename_ai_conversation(conv_id, title)
+    if not conv:
+        return JSONResponse({"error": "Conversation not found."}, status_code=404)
+    return JSONResponse({"conversation": conv})
+
+
+async def api_chat_delete_conversation(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    conv_id = request.path_params["conv_id"]
+    deleted = services.db.delete_ai_conversation(conv_id)
+    if not deleted:
+        return JSONResponse({"error": "Conversation not found."}, status_code=404)
+    return JSONResponse({"deleted": True, "conversations": services.db.list_ai_conversations()})
+
+
+async def api_chat_get_messages(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    conv_id = request.path_params["conv_id"]
+    conv = services.db.get_ai_conversation(conv_id)
+    if not conv:
+        return JSONResponse({"error": "Conversation not found."}, status_code=404)
+    return JSONResponse({"conversation": conv, "messages": services.db.get_ai_messages(conv_id)})
+
+
+async def api_chat_send(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    assistant = _get_assistant(services)
+    body = await _parse_json(request)
+    conv_id = str(body.get("conversation_id", "")).strip() or None
+    message = str(body.get("message", "")).strip()
+    attachment_text = str(body.get("attachment_text", "")).strip()
+    regenerate = bool(body.get("regenerate", False))
+    rag_mode = str(body.get("rag_mode", "general")).strip() or "general"
+    document_id = str(body.get("document_id", "")).strip() or None
+    chat_mode = str(body.get("chat_mode", "General Chat")).strip() or "General Chat"
+    model_name = str(body.get("model_name", "")).strip() or None
+    task_options = body.get("task_options") if isinstance(body.get("task_options"), dict) else {}
+    try:
+        result = await run_in_threadpool(
+            assistant.send_chat_message,
+            conversation_id=conv_id,
+            user_message=message,
+            attachment_text=attachment_text,
+            regenerate=regenerate,
+            rag_mode=rag_mode,
+            document_id=document_id,
+            chat_mode=chat_mode,
+            model_name=model_name,
+            task_options=task_options,
+        )
+        result["conversations"] = services.db.list_ai_conversations()
+        return JSONResponse(result)
+    except AssistantServiceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"AI Chat failed: {exc}"}, status_code=500)
+
+
+async def _handle_assistant_generation(fn, *args, **kwargs) -> JSONResponse:
+    try:
+        content = await run_in_threadpool(fn, *args, **kwargs)
+        return JSONResponse({"content": content})
+    except AssistantServiceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": f"Generation failed: {exc}"}, status_code=500)
+
+
+async def api_writing_generate(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    assistant = _get_assistant(services)
+    body = await _parse_json(request)
+    task_type = str(body.get("task_type", "Blog Post")).strip()
+    content = str(body.get("content", "")).strip()
+    tone = str(body.get("tone", "Professional")).strip()
+    target_language = str(body.get("target_language", "Auto")).strip() or "Auto"
+    user_prompt = str(body.get("user_prompt", "")).strip()
+    return await _handle_assistant_generation(
+        assistant.generate_writing,
+        task_type=task_type,
+        content=content,
+        tone=tone,
+        target_language=target_language,
+        user_prompt=user_prompt,
+    )
+
+
+async def api_coding_generate(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    assistant = _get_assistant(services)
+    body = await _parse_json(request)
+    action = str(body.get("action", "Generate Code")).strip()
+    language = str(body.get("language", "Python")).strip()
+    code_or_prompt = str(body.get("code_or_prompt", "")).strip()
+    user_prompt = str(body.get("user_prompt", "")).strip()
+    return await _handle_assistant_generation(
+        assistant.generate_coding,
+        action=action,
+        language=language,
+        code_or_prompt=code_or_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+async def api_business_generate(request: Request) -> JSONResponse:
+    services = _get_services(request)
+    assistant = _get_assistant(services)
+    body = await _parse_json(request)
+    task_type = str(body.get("task_type", "Business Email")).strip()
+    context_text = str(body.get("context_text", "")).strip()
+    tone = str(body.get("tone", "Professional")).strip()
+    user_prompt = str(body.get("user_prompt", "")).strip()
+    return await _handle_assistant_generation(
+        assistant.generate_business,
+        task_type=task_type,
+        context_text=context_text,
+        tone=tone,
+        user_prompt=user_prompt,
+    )
 
 
 def _warm_runtime_services(app_instance: Starlette) -> None:
@@ -796,6 +985,15 @@ def create_app(services: ServiceContainer | None = None) -> Starlette:
         Route("/api/settings", api_save_settings, methods=["POST"]),
         Route("/api/settings/test-gemini", api_test_gemini, methods=["POST"]),
         Route("/api/voice", api_tts_voice, methods=["POST"]),
+        Route("/api/chat/conversations", api_chat_list_conversations, methods=["GET"]),
+        Route("/api/chat/conversations", api_chat_create_conversation, methods=["POST"]),
+        Route("/api/chat/conversations/{conv_id}", api_chat_rename_conversation, methods=["PATCH"]),
+        Route("/api/chat/conversations/{conv_id}", api_chat_delete_conversation, methods=["DELETE"]),
+        Route("/api/chat/conversations/{conv_id}/messages", api_chat_get_messages, methods=["GET"]),
+        Route("/api/chat/send", api_chat_send, methods=["POST"]),
+        Route("/api/writing/generate", api_writing_generate, methods=["POST"]),
+        Route("/api/coding/generate", api_coding_generate, methods=["POST"]),
+        Route("/api/business/generate", api_business_generate, methods=["POST"]),
     ]
     application = Starlette(routes=routes, lifespan=_app_lifespan)
     application.state.services = services

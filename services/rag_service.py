@@ -150,7 +150,25 @@ class RAGService:
             allow_general_context=allow_general_context,
         )
 
-        answer = self.gemini_service.generate_text(prompt, temperature=0.3)
+        rag_messages: list[dict[str, str]] = []
+        for turn in history[-8:]:
+            u_msg = str(turn.get("user_message") or "").strip()
+            a_msg = str(turn.get("ai_response") or "").strip()
+            if u_msg:
+                rag_messages.append({"role": "user", "content": u_msg})
+            if a_msg:
+                rag_messages.append({"role": "model", "content": a_msg})
+        rag_messages.append({"role": "user", "content": prompt})
+
+        answer = self.gemini_service.generate_text(
+            prompt,
+            temperature=0.35,
+            system_instruction=(
+                "You are Study Buddy AI, a warm, friendly Gemini & ChatGPT-style study partner. "
+                "Keep the conversation natural, encouraging, and clearly cited with [filename, p. X]."
+            ),
+            messages=rag_messages,
+        )
         sources = self._extract_unique_sources(relevant)
 
         self.db.save_chat_message(
